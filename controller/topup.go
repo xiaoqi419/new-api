@@ -264,6 +264,22 @@ type AmountRequest struct {
 }
 
 func GetEpayClient() *epay.Client {
+	settings := operation_setting.GetPaymentSetting()
+	if operation_setting.IsLegacyEpayPaymentGatewayMode() && settings.EpaySignType == operation_setting.EpaySignTypeRSA {
+		if operation_setting.PayAddress == "" || operation_setting.EpayId == "" {
+			return nil
+		}
+		client, err := epay.NewClient(&epay.Config{
+			PartnerID:          operation_setting.EpayId,
+			SignType:           epay.SignTypeRSA,
+			MerchantPrivateKey: settings.EpayMerchantPrivateKey,
+			PlatformPublicKey:  settings.EpayPlatformPublicKey,
+		}, operation_setting.PayAddress)
+		if err != nil {
+			return nil
+		}
+		return client
+	}
 	return buildEpayClient(operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey)
 }
 
@@ -280,6 +296,20 @@ func buildEpayClient(payAddress, epayId, epayKey string) *epay.Client {
 		return nil
 	}
 	return withUrl
+}
+
+func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) bool {
+	if client == nil || client.Config == nil {
+		return false
+	}
+	if !strings.EqualFold(client.Config.SignType, epay.SignTypeRSA) {
+		return true
+	}
+	expectedPID := client.Config.PartnerID
+	if strings.TrimSpace(expectedPID) == "" {
+		return false
+	}
+	return params["pid"] == expectedPID
 }
 
 // epayCallbackAmountMatches rejects malformed or negative callback amounts and
@@ -1119,6 +1149,13 @@ func settleEpayNotify(c *gin.Context, client *epay.Client, expectedAgentId int) 
 		} else {
 			logger.LogWarn(c.Request.Context(), common.LogText("Epay webhook signature verification failed path=%q client_ip=%s verify_status=false", c.Request.URL.Path, c.ClientIP()))
 		}
+		return
+	}
+	if !epayCallbackPartnerMatches(client, params) {
+		if _, writeErr := c.Writer.Write([]byte("fail")); writeErr != nil {
+			logger.LogError(c.Request.Context(), common.LogText("Epay webhook failed to write response path=%q client_ip=%s error=%q", c.Request.URL.Path, c.ClientIP(), writeErr.Error()))
+		}
+		logger.LogWarn(c.Request.Context(), common.LogText("Epay webhook partner id mismatch path=%q client_ip=%s callback_pid=%q", c.Request.URL.Path, c.ClientIP(), params["pid"]))
 		return
 	}
 	logger.LogInfo(c.Request.Context(), common.LogText("Epay webhook signature verified trade_no=%s callback_type=%s trade_status=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Type, verifyInfo.TradeStatus, c.ClientIP()))

@@ -55,7 +55,8 @@ type EpayMAPIClient struct {
 
 func NewEpayMAPIClient(epayClient *epay.Client, httpClient *http.Client) (*EpayMAPIClient, error) {
 	if epayClient == nil || epayClient.Config == nil || epayClient.BaseUrl == nil ||
-		strings.TrimSpace(epayClient.Config.PartnerID) == "" || strings.TrimSpace(epayClient.Config.Key) == "" {
+		strings.TrimSpace(epayClient.Config.PartnerID) == "" ||
+		(!strings.EqualFold(epayClient.Config.SignType, epay.SignTypeRSA) && strings.TrimSpace(epayClient.Config.Key) == "") {
 		return nil, errors.New("epay client is not configured")
 	}
 	if httpClient == nil {
@@ -75,6 +76,12 @@ func (client *EpayMAPIClient) CreateCheckout(ctx context.Context, args EpayMAPIR
 		strings.TrimSpace(args.Name) == "" || strings.TrimSpace(args.Money) == "" ||
 		strings.TrimSpace(args.ClientIP) == "" || args.NotifyURL == nil || args.ReturnURL == nil {
 		return nil, errors.New("epay mapi request is incomplete")
+	}
+
+	// The original MAPI endpoint speaks MD5. RSA gateways provide a signed
+	// page checkout at the RSA submit endpoint.
+	if strings.EqualFold(client.epayClient.Config.SignType, epay.SignTypeRSA) {
+		return client.createLegacyCheckout(args)
 	}
 
 	endpoint, err := epayMAPIEndpoint(client.epayClient.BaseUrl)

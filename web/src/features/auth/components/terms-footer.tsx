@@ -70,13 +70,13 @@ export function TermsFooter({
 
   return (
     <p className={cn('text-muted-foreground text-center text-xs', className)}>
-      {text}{' '}
+      {t(text)}{' '}
       {firstLink && (
         <Link
           to={firstLink.to}
           className='hover:text-primary underline underline-offset-4'
         >
-          {firstLink.label}
+          {t(firstLink.label)}
         </Link>
       )}
       {secondLink && (
@@ -87,7 +87,7 @@ export function TermsFooter({
             to={secondLink.to}
             className='hover:text-primary underline underline-offset-4'
           >
-            {secondLink.label}
+            {t(secondLink.label)}
           </Link>
         </>
       )}

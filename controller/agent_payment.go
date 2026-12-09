@@ -72,8 +72,8 @@ func epayConfigForAgent(agentId int) tenantEpayConfig {
 	if agentId <= 0 {
 		return tenantEpayConfig{
 			AgentId:   0,
-			Enabled:   operation_setting.PayAddress != "" && operation_setting.EpayId != "" && operation_setting.EpayKey != "",
-			Client:    buildEpayClient(operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey),
+			Enabled:   isEpayWebhookConfigured(),
+			Client:    GetEpayClient(),
 			UnitPrice: operation_setting.Price,
 			MinTopup:  operation_setting.MinTopUp,
 		}

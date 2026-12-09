@@ -90,6 +90,8 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
+import type { PluginIconInput } from '@/features/task-plugins/lib/plugin-icon'
+import { fromRequestPluginConfigDraft } from '@/features/task-plugins/lib/request-plugins'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useHiddenClickUnlock } from '@/hooks/use-hidden-click-unlock'
 import {
@@ -102,6 +104,7 @@ import {
   type ChannelConnectionInfo,
 } from '@/lib/channel-connection-info'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { resolveLocalizedText } from '@/lib/localized-text'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -120,6 +123,7 @@ import {
   CLAUDE_FIELD_PASSTHROUGH_TYPES,
   CHANNEL_STATUS_LABELS,
   CHANNEL_TYPE_OPTIONS,
+  CHANNEL_TYPE_TASK_PLUGIN,
   CHANNEL_TYPE_WARNINGS,
   ERROR_MESSAGES,
   FIELD_PASSTHROUGH_TYPES,
@@ -148,6 +152,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useChannelKeyDisclosure } from '../../hooks/use-channel-key-disclosure'
 import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
+import { useTaskPluginOption } from '../../hooks/use-task-plugin-option'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
@@ -182,8 +187,13 @@ import {
   type MissingModelsAction,
 } from '../dialogs/missing-models-confirmation-dialog'
 import { ParamOverrideEditorDialog } from '../dialogs/param-override-editor-dialog'
+import { PluginLoginDialog } from '../dialogs/plugin-login-dialog'
 import { StatusCodeRiskDialog } from '../dialogs/status-code-risk-dialog'
 import { ModelMappingEditor } from '../model-mapping-editor'
+import { PluginChannelRoutes } from '../plugin-channel-routes'
+import { ChannelPluginConfigFields } from './channel-plugin-config-fields'
+import { ChannelRequestPluginsField } from './channel-request-plugins-field'
+import { PluginCredentialPanel } from './plugin-credential-panel'
 import {
   ChannelAdvancedSection,
   ChannelApiAccessSection,
@@ -279,6 +289,10 @@ const SENSITIVE_FORM_FIELDS = [
   'settings',
   'setting',
   'advanced_custom',
+  'plugin_config',
+  'plugin_config_draft',
+  'plugin_routes',
+  'request_plugins',
   'is_enterprise_account',
   'vertex_key_type',
   'vertex_project_id',
@@ -315,6 +329,9 @@ const SENSITIVE_FORM_FIELDS = [
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
+  'plugin_config',
+  'plugin_routes',
+  'plugin_config_draft',
 ] satisfies (keyof ChannelFormValues)[]
 
 function readAdvancedSettingsPreference(): boolean {
@@ -632,7 +649,7 @@ export function ChannelMutateDrawer({
   onOpenChange,
   currentRow,
 }: ChannelMutateDrawerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const { setOpen } = useChannels()
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -641,7 +658,18 @@ export function ChannelMutateDrawer({
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
+  const canBindTaskPlugin = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.TASK_PLUGIN,
+    ADMIN_PERMISSION_ACTIONS.BIND
+  )
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
+  const [loginRequest, setLoginRequest] = useState<{
+    channelId: number
+    keyIndex: number | null
+    add?: boolean
+    plugin: PluginIconInput
+  } | null>(null)
   const [fetchModelsDialogOpen, setFetchModelsDialogOpen] = useState(false)
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
@@ -733,6 +761,26 @@ export function ChannelMutateDrawer({
   const keyMode = form.watch('key_mode')
   const currentGroups = form.watch('group')
   const currentType = form.watch('type')
+  const taskPluginKey = form.watch('task_plugin_key')
+  const boundTaskPlugin = useTaskPluginOption(
+    currentType === CHANNEL_TYPE_TASK_PLUGIN ? taskPluginKey : undefined
+  )
+  const pluginLogin = boundTaskPlugin?.login === true
+  const pluginConfigSchema = boundTaskPlugin?.channelConfig
+  const pluginRoutes = boundTaskPlugin?.relayRoutes
+  const pluginLoginChannelId =
+    isEditing &&
+    !form.formState.dirtyFields.type &&
+    !form.formState.dirtyFields.task_plugin_key
+      ? channelId
+      : null
+  const modelFetchable =
+    MODEL_FETCHABLE_TYPES.has(currentType) ||
+    (boundTaskPlugin?.provider === true && (isEditing || !pluginLogin))
+  const fieldPassthroughSupported =
+    FIELD_PASSTHROUGH_TYPES.has(currentType) &&
+    (currentType !== CHANNEL_TYPE_TASK_PLUGIN ||
+      boundTaskPlugin?.provider === true)
   const currentStatus = form.watch('status')
   const currentBaseUrl = form.watch('base_url')
   const currentKey = form.watch('key')
@@ -879,9 +927,11 @@ export function ChannelMutateDrawer({
   const addModeOptions = useMemo(
     () =>
       supportsMultiKeyAddMode
-        ? ADD_MODE_OPTIONS
+        ? ADD_MODE_OPTIONS.filter(
+            (option) => !pluginLogin || option.value !== 'batch'
+          )
         : ADD_MODE_OPTIONS.filter((option) => option.value === 'single'),
-    [supportsMultiKeyAddMode]
+    [pluginLogin, supportsMultiKeyAddMode]
   )
 
   const advancedCustomStats = useMemo(
@@ -994,7 +1044,7 @@ export function ChannelMutateDrawer({
   const providerRequiresOther = [3, 18, 21, 39, 41, 49].includes(currentType)
   const identityComplete = Boolean(currentName?.trim() && currentType > 0)
   const credentialsComplete = Boolean(
-    (isEditing || currentKey?.trim()) &&
+    (isEditing || pluginLogin || currentKey?.trim()) &&
     (!providerRequiresBaseUrl || currentBaseUrl?.trim()) &&
     (!providerRequiresOther || currentOther?.trim())
   )
@@ -1111,14 +1161,14 @@ export function ChannelMutateDrawer({
       configured: extraSettingsConfigured,
     },
   ]
-  if (FIELD_PASSTHROUGH_TYPES.has(currentType)) {
+  if (fieldPassthroughSupported) {
     advancedNavChildren.push({
       id: ADVANCED_SETTINGS_SECTION_IDS.fieldPassthrough,
       title: t('Field passthrough controls'),
       configured: fieldPassthroughConfigured,
     })
   }
-  if (MODEL_FETCHABLE_TYPES.has(currentType)) {
+  if (modelFetchable) {
     advancedNavChildren.push({
       id: ADVANCED_SETTINGS_SECTION_IDS.upstreamModelDetection,
       title: t('Upstream Model Detection Settings'),
@@ -1420,7 +1470,7 @@ export function ChannelMutateDrawer({
   const handleFetchModels = useCallback(async () => {
     const type = form.getValues('type')
 
-    if (!MODEL_FETCHABLE_TYPES.has(type)) {
+    if (!modelFetchable) {
       toast.error(t('This channel type does not support fetching models'))
       return
     }
@@ -1440,7 +1490,7 @@ export function ChannelMutateDrawer({
     }
 
     setFetchModelsDialogOpen(true)
-  }, [isEditing, canEditSensitive, form, t])
+  }, [isEditing, canEditSensitive, form, modelFetchable, t])
 
   const formPreviewFetcher = useCallback(async (): Promise<string[]> => {
     if (!canEditSensitive) {
@@ -1458,6 +1508,10 @@ export function ChannelMutateDrawer({
       channel_id: editingAdvancedCustom ? channelId || undefined : undefined,
       base_url: form.getValues('base_url') || '',
       advanced_custom: form.getValues('advanced_custom'),
+      task_plugin_key:
+        type === CHANNEL_TYPE_TASK_PLUGIN
+          ? form.getValues('task_plugin_key')
+          : undefined,
       header_override: form.getValues('header_override'),
       proxy: form.getValues('proxy'),
     })
@@ -1660,7 +1714,7 @@ export function ChannelMutateDrawer({
   const onSubmit = useCallback(
     async (data: ChannelFormValues) => {
       // Validate key is required when creating
-      if (!isEditing && !data.key?.trim()) {
+      if (!isEditing && !pluginLogin && !data.key?.trim()) {
         form.setError('key', {
           type: 'manual',
           message: ERROR_MESSAGES.REQUIRED_KEY,
@@ -1681,6 +1735,28 @@ export function ChannelMutateDrawer({
           )
           return
         }
+      }
+
+      // Edited plugin settings are saved as values; untouched ones stay as
+      // they were saved.
+      if (
+        data.type === CHANNEL_TYPE_TASK_PLUGIN &&
+        pluginConfigSchema &&
+        data.plugin_config_draft
+      ) {
+        const parsed = fromRequestPluginConfigDraft(
+          pluginConfigSchema,
+          data.plugin_config_draft
+        )
+        if (Object.keys(parsed.errors).length > 0) {
+          setActiveEditorSectionId(CHANNEL_EDITOR_SECTION_IDS.credentials)
+          document
+            .getElementById(CHANNEL_EDITOR_SECTION_IDS.credentials)
+            ?.scrollIntoView({ block: 'start' })
+          toast.error(t('Please fix the highlighted fields before saving'))
+          return
+        }
+        data.plugin_config = parsed.config
       }
 
       // Validate status_code_mapping entries
@@ -1755,10 +1831,22 @@ export function ChannelMutateDrawer({
         }
       }
 
-      await channelMutation.mutateAsync(data)
+      const loginPlugin = pluginLogin ? boundTaskPlugin : undefined
+      if (loginPlugin) data.key = ''
+      const result = await channelMutation.mutateAsync(data)
+      if (!isEditing && loginPlugin && result.channelId) {
+        setLoginRequest({
+          channelId: result.channelId,
+          keyIndex: null,
+          plugin: loginPlugin,
+        })
+      }
     },
     [
       isEditing,
+      pluginLogin,
+      boundTaskPlugin,
+      pluginConfigSchema,
       sensitiveLocked,
       form,
       confirmMissingModelMappings,
@@ -1891,6 +1979,10 @@ export function ChannelMutateDrawer({
     },
     [onOpenChange, form]
   )
+
+  let submitLabel = t('Save changes')
+  if (isEditing) submitLabel = t('Update Channel')
+  else if (pluginLogin) submitLabel = t('Save and log in')
 
   return (
     <>
@@ -3060,170 +3152,198 @@ export function ChannelMutateDrawer({
                                 />
                               )}
 
-                              <FormField
-                                control={form.control}
-                                name='key'
-                                render={({ field }) => {
-                                  let keyPlaceholder = t(
-                                    getKeyPromptForType(currentType)
-                                  )
-                                  if (isEditing) {
-                                    keyPlaceholder = t(
-                                      'Leave empty to keep existing key'
+                              {pluginLogin && boundTaskPlugin ? (
+                                <PluginCredentialPanel
+                                  channelId={pluginLoginChannelId}
+                                  multiKey={isMultiKeyChannel}
+                                  disabled={sensitiveLocked || isSubmitting}
+                                  onLogin={(keyIndex, add) => {
+                                    if (pluginLoginChannelId !== null) {
+                                      setLoginRequest({
+                                        channelId: pluginLoginChannelId,
+                                        keyIndex,
+                                        add,
+                                        plugin: boundTaskPlugin,
+                                      })
+                                    }
+                                  }}
+                                />
+                              ) : (
+                                <FormField
+                                  control={form.control}
+                                  name='key'
+                                  render={({ field }) => {
+                                    let keyPlaceholder = t(
+                                      getKeyPromptForType(currentType)
                                     )
-                                  } else if (
-                                    currentType === 33 &&
-                                    awsKeyType === 'api_key' &&
-                                    isBatchMode
-                                  ) {
-                                    keyPlaceholder = t(
-                                      'Enter API Key, one per line, format: APIKey|Region'
-                                    )
-                                  } else if (
-                                    currentType === 33 &&
-                                    awsKeyType === 'api_key'
-                                  ) {
-                                    keyPlaceholder = t(
-                                      'Enter API Key, format: APIKey|Region'
-                                    )
-                                  } else if (
-                                    currentType === 33 &&
-                                    isBatchMode
-                                  ) {
-                                    keyPlaceholder = t(
-                                      'Enter key, one per line, format: AccessKey|SecretAccessKey|Region'
-                                    )
-                                  } else if (currentType === 33) {
-                                    keyPlaceholder = t(
-                                      'Enter key, format: AccessKey|SecretAccessKey|Region'
-                                    )
-                                  } else if (isBatchMode) {
-                                    keyPlaceholder = t(
-                                      'Enter one key per line for batch creation'
-                                    )
-                                  }
-
-                                  let keyDescription: ReactNode = t(
-                                    FIELD_DESCRIPTIONS.KEY
-                                  )
-                                  if (isEditing) {
-                                    let keyModeDescription = t(
-                                      'Append mode: New keys will be added to the end of the existing key list'
-                                    )
-                                    if (keyMode === 'replace') {
-                                      keyModeDescription = t(
-                                        'Replace mode: Will completely replace all existing keys'
+                                    if (isEditing) {
+                                      keyPlaceholder = t(
+                                        'Leave empty to keep existing key'
+                                      )
+                                    } else if (
+                                      currentType === 33 &&
+                                      awsKeyType === 'api_key' &&
+                                      isBatchMode
+                                    ) {
+                                      keyPlaceholder = t(
+                                        'Enter API Key, one per line, format: APIKey|Region'
+                                      )
+                                    } else if (
+                                      currentType === 33 &&
+                                      awsKeyType === 'api_key'
+                                    ) {
+                                      keyPlaceholder = t(
+                                        'Enter API Key, format: APIKey|Region'
+                                      )
+                                    } else if (
+                                      currentType === 33 &&
+                                      isBatchMode
+                                    ) {
+                                      keyPlaceholder = t(
+                                        'Enter key, one per line, format: AccessKey|SecretAccessKey|Region'
+                                      )
+                                    } else if (currentType === 33) {
+                                      keyPlaceholder = t(
+                                        'Enter key, format: AccessKey|SecretAccessKey|Region'
+                                      )
+                                    } else if (isBatchMode) {
+                                      keyPlaceholder = t(
+                                        'Enter one key per line for batch creation'
                                       )
                                     }
-                                    keyDescription = (
-                                      <>
-                                        {t(
-                                          'Enter new key to update, or leave empty to keep current key'
-                                        )}
-                                        {isMultiKeyChannel && (
-                                          <span className='text-warning mt-1 block'>
-                                            {keyModeDescription}
-                                          </span>
-                                        )}
-                                      </>
+
+                                    let keyDescription: ReactNode = t(
+                                      FIELD_DESCRIPTIONS.KEY
                                     )
-                                  } else if (isBatchMode) {
-                                    keyDescription = t(
-                                      'Enter one API key per line for batch creation'
-                                    )
-                                  }
-                                  return (
-                                    <FormItem>
-                                      <FormLabel>{t('API Key *')}</FormLabel>
-                                      <FormControl>
-                                        <Textarea
-                                          placeholder={keyPlaceholder}
-                                          rows={isBatchMode ? 8 : 4}
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        <div className='flex flex-col gap-2'>
-                                          <span>{keyDescription}</span>
-                                          {isBatchMode && (
-                                            <Button
-                                              type='button'
-                                              variant='outline'
-                                              size='sm'
-                                              onClick={handleDeduplicateKeys}
-                                              className='w-fit'
-                                            >
-                                              <Trash2 className='mr-2 h-4 w-4' />
-                                              {t('Remove Duplicates')}
-                                            </Button>
+                                    if (isEditing) {
+                                      let keyModeDescription = t(
+                                        'Append mode: New keys will be added to the end of the existing key list'
+                                      )
+                                      if (keyMode === 'replace') {
+                                        keyModeDescription = t(
+                                          'Replace mode: Will completely replace all existing keys'
+                                        )
+                                      }
+                                      keyDescription = (
+                                        <>
+                                          {t(
+                                            'Enter new key to update, or leave empty to keep current key'
                                           )}
-                                        </div>
-                                      </FormDescription>
-                                      {isEditing && canRevealChannelKey && (
-                                        <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
-                                          <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                            <div>
-                                              <p className='text-sm font-medium'>
-                                                {t('Current key')}
-                                              </p>
-                                              <p className='text-muted-foreground text-xs'>
-                                                {t(
-                                                  'Verification required to reveal the saved key.'
-                                                )}
-                                              </p>
-                                            </div>
-                                            <div className='flex items-center gap-2'>
+                                          {isMultiKeyChannel && (
+                                            <span className='text-warning mt-1 block'>
+                                              {keyModeDescription}
+                                            </span>
+                                          )}
+                                        </>
+                                      )
+                                    } else if (isBatchMode) {
+                                      keyDescription = t(
+                                        'Enter one API key per line for batch creation'
+                                      )
+                                    }
+                                    return (
+                                      <FormItem>
+                                        <FormLabel>{t('API Key *')}</FormLabel>
+                                        <FormControl>
+                                          <Textarea
+                                            placeholder={keyPlaceholder}
+                                            rows={isBatchMode ? 8 : 4}
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          <div className='flex flex-col gap-2'>
+                                            <span>{keyDescription}</span>
+                                            {isBatchMode && (
                                               <Button
                                                 type='button'
                                                 variant='outline'
                                                 size='sm'
-                                                onClick={handleRevealKey}
-                                                disabled={
-                                                  isChannelKeyLoading ||
-                                                  verification.isActive
-                                                }
+                                                onClick={handleDeduplicateKeys}
+                                                className='w-fit'
                                               >
-                                                {isChannelKeyLoading ||
-                                                verification.isActive ? (
-                                                  <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                                                ) : (
-                                                  <Eye className='mr-2 h-4 w-4' />
-                                                )}
-                                                {t('Reveal key')}
+                                                <Trash2 className='mr-2 h-4 w-4' />
+                                                {t('Remove Duplicates')}
                                               </Button>
-                                              <Button
-                                                type='button'
-                                                variant='ghost'
-                                                size='sm'
-                                                onClick={async () => {
-                                                  if (channelKey) {
-                                                    await copyToClipboard(
-                                                      channelKey
-                                                    )
-                                                  }
-                                                }}
-                                                disabled={!channelKey}
-                                              >
-                                                <Copy className='mr-2 h-4 w-4' />
-                                                {t('Copy')}
-                                              </Button>
-                                            </div>
-                                          </div>
-                                          <Input
-                                            readOnly
-                                            value={channelKey ?? ''}
-                                            placeholder={t(
-                                              'Hidden — verify to reveal'
                                             )}
-                                            className='font-mono'
-                                          />
-                                        </div>
-                                      )}
-                                      <FormMessage />
-                                    </FormItem>
-                                  )
-                                }}
-                              />
+                                          </div>
+                                        </FormDescription>
+                                        {isEditing && canRevealChannelKey && (
+                                          <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
+                                            <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                              <div>
+                                                <p className='text-sm font-medium'>
+                                                  {t('Current key')}
+                                                </p>
+                                                <p className='text-muted-foreground text-xs'>
+                                                  {t(
+                                                    'Verification required to reveal the saved key.'
+                                                  )}
+                                                </p>
+                                              </div>
+                                              <div className='flex items-center gap-2'>
+                                                <Button
+                                                  type='button'
+                                                  variant='outline'
+                                                  size='sm'
+                                                  onClick={handleRevealKey}
+                                                  disabled={
+                                                    isChannelKeyLoading ||
+                                                    verification.isActive
+                                                  }
+                                                >
+                                                  {isChannelKeyLoading ||
+                                                  verification.isActive ? (
+                                                    <Loader2 className='mr-2 h-4 w-4 animate-spin' />
+                                                  ) : (
+                                                    <Eye className='mr-2 h-4 w-4' />
+                                                  )}
+                                                  {t('Reveal key')}
+                                                </Button>
+                                                <Button
+                                                  type='button'
+                                                  variant='ghost'
+                                                  size='sm'
+                                                  onClick={async () => {
+                                                    if (channelKey) {
+                                                      await copyToClipboard(
+                                                        channelKey
+                                                      )
+                                                    }
+                                                  }}
+                                                  disabled={!channelKey}
+                                                >
+                                                  <Copy className='mr-2 h-4 w-4' />
+                                                  {t('Copy')}
+                                                </Button>
+                                              </div>
+                                            </div>
+                                            <Input
+                                              readOnly
+                                              value={channelKey ?? ''}
+                                              placeholder={t(
+                                                'Hidden — verify to reveal'
+                                              )}
+                                              className='font-mono'
+                                            />
+                                          </div>
+                                        )}
+                                        <FormMessage />
+                                      </FormItem>
+                                    )
+                                  }}
+                                />
+                              )}
+                              {boundTaskPlugin &&
+                                !pluginLogin &&
+                                boundTaskPlugin.keyHint && (
+                                  <p className='text-muted-foreground text-xs'>
+                                    {resolveLocalizedText(
+                                      boundTaskPlugin.keyHint,
+                                      i18n.language
+                                    )}
+                                  </p>
+                                )}
 
                               {currentType === 57 && (
                                 <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
@@ -3386,6 +3506,24 @@ export function ChannelMutateDrawer({
                                   />
                                 )}
                             </ChannelAuthSection>
+                            {boundTaskPlugin &&
+                              pluginConfigSchema &&
+                              Object.keys(pluginConfigSchema.properties)
+                                .length > 0 && (
+                                <ChannelPluginConfigFields
+                                  key={boundTaskPlugin.key}
+                                  pluginKey={boundTaskPlugin.key}
+                                  schema={pluginConfigSchema}
+                                  models={currentModelsArray}
+                                  disabled={sensitiveLocked || isSubmitting}
+                                />
+                              )}
+                            {!!pluginRoutes?.length && (
+                              <PluginChannelRoutes
+                                routes={pluginRoutes}
+                                disabled={sensitiveLocked || isSubmitting}
+                              />
+                            )}
                           </fieldset>
                         </div>
                       </ChannelApiAccessSection>
@@ -3510,7 +3648,7 @@ export function ChannelMutateDrawer({
                                   />
                                   {t('Fill All Models')}
                                 </Button>
-                                {MODEL_FETCHABLE_TYPES.has(currentType) && (
+                                {modelFetchable && (
                                   <>
                                     <Button
                                       type='button'
@@ -3952,6 +4090,34 @@ export function ChannelMutateDrawer({
                               icon={<Code className='h-3.5 w-3.5' />}
                               iconTone='chart-4'
                             />
+                            {canBindTaskPlugin && (
+                              <FormField
+                                control={form.control}
+                                name='request_plugins'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>
+                                      {t('Request processing plugins')}
+                                    </FormLabel>
+                                    <FormDescription>
+                                      {t(
+                                        "Instances for all requests or for this channel's groups also apply."
+                                      )}
+                                    </FormDescription>
+                                    <FormControl>
+                                      <ChannelRequestPluginsField
+                                        value={field.value ?? []}
+                                        onChange={field.onChange}
+                                        disabled={
+                                          sensitiveLocked || isSubmitting
+                                        }
+                                      />
+                                    </FormControl>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            )}
 
                             <FormField
                               control={form.control}
@@ -4775,7 +4941,7 @@ export function ChannelMutateDrawer({
                           </fieldset>
                         </div>
 
-                        {FIELD_PASSTHROUGH_TYPES.has(currentType) && (
+                        {fieldPassthroughSupported && (
                           <div
                             id={ADVANCED_SETTINGS_SECTION_IDS.fieldPassthrough}
                             className={sideDrawerSectionClassName(
@@ -5025,7 +5191,7 @@ export function ChannelMutateDrawer({
                           </div>
                         )}
 
-                        {MODEL_FETCHABLE_TYPES.has(currentType) && (
+                        {modelFetchable && (
                           <div
                             id={
                               ADVANCED_SETTINGS_SECTION_IDS.upstreamModelDetection
@@ -5187,7 +5353,7 @@ export function ChannelMutateDrawer({
               {isSubmitting && (
                 <Loader2 className='mr-2 h-4 w-4 animate-spin' />
               )}
-              {isEditing ? t('Update Channel') : t('Save changes')}
+              {submitLabel}
             </Button>
           </SheetFooter>
         </SheetContent>
@@ -5238,6 +5404,19 @@ export function ChannelMutateDrawer({
         }
         existingModelsOverride={currentModelsArray}
       />
+
+      {loginRequest && (
+        <PluginLoginDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLoginRequest(null)
+          }}
+          channelId={loginRequest.channelId}
+          keyIndex={loginRequest.keyIndex}
+          add={loginRequest.add}
+          plugin={loginRequest.plugin}
+        />
+      )}
 
       <SecureVerificationDialog {...verification.dialogProps} />
 

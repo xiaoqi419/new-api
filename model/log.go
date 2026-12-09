@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/types"
 
@@ -429,7 +430,15 @@ type RecordConsumeLogParams struct {
 	LogMode          string `json:"log_mode"`
 }
 
+// OtherSnapshot reads normalized log metadata for the request plugin report.
+func (params RecordConsumeLogParams) OtherSnapshot() map[string]any {
+	return asLogOtherMap(params.Other)
+}
+
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+	// Request plugin report hooks read what the request settled, whether or
+	// not consume logs are kept.
+	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
 	createdAt := common.GetTimestamp()
 	if params.IsImage {
 		if err := recordImageTaskFromConsumeLog(c, &Log{
