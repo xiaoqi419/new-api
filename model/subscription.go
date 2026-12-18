@@ -1713,6 +1713,8 @@ func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied i
 	if delta == 0 {
 		return 0, nil
 	}
+	var observedUserID int
+	var observedRemaining int64
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		var sub UserSubscription
 		if err := lockForUpdate(tx).
@@ -1731,10 +1733,18 @@ func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied i
 		newUsed := max(sub.AmountUsed+charge, 0)
 		applied = newUsed - sub.AmountUsed
 		sub.AmountUsed = newUsed
-		return tx.Save(&sub).Error
+		if err := tx.Save(&sub).Error; err != nil {
+			return err
+		}
+		observedUserID = sub.UserId
+		observedRemaining = sub.AmountTotal - sub.AmountUsed
+		return nil
 	})
 	if err != nil {
 		return 0, err
+	}
+	if observedUserID > 0 {
+		ObserveQuotaReminderBalance(observedUserID, QuotaReminderBalanceSubscription, int64(userSubscriptionId), observedRemaining)
 	}
 	if delta > 0 && applied < delta {
 		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", userSubscriptionId, delta-applied))
