@@ -36,7 +36,19 @@ end
 return {1, count, ttl}
 `
 
+// statusClientClosedRequest is the nginx convention for a request the client
+// abandoned before the server responded. It is never seen by the client and
+// only keeps access logs from counting the abort as a server error.
+const statusClientClosedRequest = 499
+
 var inMemoryRateLimiter common.InMemoryRateLimiter
+
+// requestCanceledByClient reports whether a Redis rate limit failure was caused
+// by the client closing its request. Redis infrastructure failures continue
+// to fail open, while an expired request cannot enter the downstream handler.
+func requestCanceledByClient(c *gin.Context, err error) bool {
+	return errors.Is(err, context.Canceled) && errors.Is(c.Request.Context().Err(), context.Canceled)
+}
 
 var defNext = func(c *gin.Context) {
 	c.Next()
@@ -115,10 +127,15 @@ func redisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark st
 		duration,
 	)
 	if err != nil {
-		// Fail open: a rate-limit backend (Redis) outage must not escalate into a
-		// site-wide 500. Log the anomaly and let the request through so limiter
-		// dependency failures degrade gracefully instead of amplifying.
-		logger.LogError(c.Request.Context(), common.LogText("rate limit check failed (mark=%s), allowing request: %v", mark, err))
+		if requestCanceledByClient(c, err) {
+			c.AbortWithStatus(statusClientClosedRequest)
+			return
+		}
+		logger.LogError(c.Request.Context(), common.LogText("rate limit check failed (mark=%s): %v", mark, err))
+		if c.Request.Context().Err() != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+		}
+		// Preserve fail-open behavior for a rate-limit backend outage.
 		return
 	}
 	if !allowed {
@@ -280,9 +297,15 @@ func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c
 func userRedisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, key string, policy string) {
 	allowed, _, ttlSeconds, err := redisFixedWindowTake(c.Request.Context(), key, maxRequestNum, duration)
 	if err != nil {
-		// Fail open: see redisRateLimiter — a limiter backend outage should not
-		// turn into a 500 for the caller.
-		logger.LogError(c.Request.Context(), common.LogText("rate limit check failed (key=%s), allowing request: %v", key, err))
+		if requestCanceledByClient(c, err) {
+			c.AbortWithStatus(statusClientClosedRequest)
+			return
+		}
+		logger.LogError(c.Request.Context(), common.LogText("rate limit check failed (key=%s): %v", key, err))
+		if c.Request.Context().Err() != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+		}
+		// Preserve fail-open behavior for a rate-limit backend outage.
 		return
 	}
 	if !allowed {

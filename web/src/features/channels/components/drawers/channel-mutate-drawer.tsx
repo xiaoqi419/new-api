@@ -306,6 +306,7 @@ const SENSITIVE_FORM_FIELDS = [
   'http_protocol',
   'http2_connection_shards',
   'tls_insecure_skip_verify',
+  'no_charge_empty_failure',
   'pass_through_body_enabled',
   'reasoning_effort_to_model_suffix',
   'system_prompt',

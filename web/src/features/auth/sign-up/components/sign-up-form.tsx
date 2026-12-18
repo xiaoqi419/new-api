@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +14,7 @@ import {
   PasswordStrength,
 } from '@/components/password-strength'
 import { Turnstile } from '@/components/turnstile'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -85,15 +87,14 @@ export function SignUpForm({
   const [captchaAction, setCaptchaAction] = useState<
     'register' | 'send-code' | null
   >(null)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
 
   const { status } = useStatus()
   const {
     isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
+    turnstileReady,
+    turnstileWidgetKey,
+    turnstileProps,
+    consumeTurnstileToken,
   } = useTurnstile()
   const isClickCaptchaEnabled = useClickCaptchaEnabled()
   const { redirectToLogin } = useAuthRedirect()
@@ -102,10 +103,7 @@ export function SignUpForm({
     secondsLeft,
     isActive,
     sendCode,
-  } = useEmailVerification({
-    turnstileToken,
-    validateTurnstile,
-  })
+  } = useEmailVerification(consumeTurnstileToken)
 
   const form = useForm<z.infer<typeof registerFormSchema>>({
     resolver: zodResolver(registerFormSchema),
@@ -122,14 +120,20 @@ export function SignUpForm({
     name: 'confirmPassword',
   })
 
-  const emailValue = form.watch('email')
-  const emailVerificationRequired = !!status?.email_verification
+  const emailValue = useWatch({ control: form.control, name: 'email' })
+  const registrationEnabled =
+    status?.register_enabled ?? status?.data?.register_enabled ?? true
+  const passwordRegisterEnabled =
+    status?.password_register_enabled ??
+    status?.data?.password_register_enabled ??
+    true
+  const emailVerificationRequired =
+    status?.email_verification ?? status?.data?.email_verification ?? false
   const oauthRegisterEnabled =
     status?.oauth_register_enabled ??
     status?.data?.oauth_register_enabled ??
     true
   const hasWeChatLogin = Boolean(status?.wechat_login)
-  const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
@@ -142,6 +146,17 @@ export function SignUpForm({
     data: z.infer<typeof registerFormSchema>,
     captchaSolution: ClickCaptchaSolution | null
   ) {
+    if (
+      !registrationEnabled ||
+      !passwordRegisterEnabled ||
+      isLoading ||
+      isSendingCode
+    ) {
+      return
+    }
+    const turnstileToken = consumeTurnstileToken()
+    if (turnstileToken === null) return
+
     setIsLoading(true)
     try {
       const res = await register({
@@ -170,6 +185,14 @@ export function SignUpForm({
   }
 
   function onSubmit(data: z.infer<typeof registerFormSchema>) {
+    if (
+      !registrationEnabled ||
+      !passwordRegisterEnabled ||
+      isLoading ||
+      isSendingCode
+    ) {
+      return
+    }
     // Validate email verification if required
     if (emailVerificationRequired) {
       if (!data.email) {
@@ -182,7 +205,7 @@ export function SignUpForm({
       }
     }
 
-    if (!validateTurnstile()) return
+    if (!turnstileReady) return
 
     // The captcha is asked for last: a challenge is spent on the first check
     // either way, so it is only worth showing once the form is otherwise ready.
@@ -206,13 +229,20 @@ export function SignUpForm({
   }
 
   async function sendVerificationCode(captcha: ClickCaptchaSolution | null) {
-    if (await sendCode(emailValue || '', captcha)) {
-      setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
-    }
+    await sendCode(emailValue || '', captcha)
   }
 
   function handleSendVerificationCode() {
+    if (
+      !registrationEnabled ||
+      !passwordRegisterEnabled ||
+      isLoading ||
+      isSendingCode ||
+      isActive ||
+      !turnstileReady
+    ) {
+      return
+    }
     if (!emailValue) {
       toast.error(t('Please enter your email first'))
       return
@@ -222,6 +252,24 @@ export function SignUpForm({
       return
     }
     void sendVerificationCode(null)
+  }
+
+  if (!registrationEnabled) {
+    return (
+      <div className='grid gap-[18px]'>
+        <Alert>
+          <AlertDescription>
+            {t('New user registration has been disabled by administrator')}
+          </AlertDescription>
+        </Alert>
+        <Link
+          to='/sign-in'
+          className='text-primary text-center font-medium hover:underline'
+        >
+          {t('Sign in')}
+        </Link>
+      </div>
+    )
   }
 
   let verificationCodeAction: ReactNode = t('Send code')
@@ -249,7 +297,7 @@ export function SignUpForm({
                 hasWeChatLogin ? () => setIsWeChatDialogOpen(true) : undefined
               }
             />
-            {hasOAuthProviders(status) && (
+            {passwordRegisterEnabled && hasOAuthProviders(status) && (
               <AuthDivider>{t('Or sign up with your account')}</AuthDivider>
             )}
           </>
@@ -257,65 +305,18 @@ export function SignUpForm({
 
         <AuthTabs active='sign-up' />
 
-        {/* Username Field */}
-        <FormField
-          control={form.control}
-          name='username'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Username')}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={t('Enter your username')}
-                  className={authInputClassName}
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        {/* Password Field */}
-        <FormField
-          control={form.control}
-          name='password'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Password')}</FormLabel>
-              <FormControl describedBy='sign-up-password-strength'>
-                <PasswordInput
-                  placeholder={t('Enter password (8–128 characters)')}
-                  autoComplete='new-password'
-                  className={authInputClassName}
-                  {...field}
-                />
-              </FormControl>
-              <PasswordStrength
-                id='sign-up-password-strength'
-                value={passwordValue}
-              />
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        {/* Email Verification Section */}
-        {emailVerificationRequired && (
+        {passwordRegisterEnabled ? (
           <>
-            {/* Email Field */}
+            {/* Username Field */}
             <FormField
               control={form.control}
-              name='email'
+              name='username'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>
-                    {t('Email (required for verification)')}
-                  </FormLabel>
+                  <FormLabel>{t('Username')}</FormLabel>
                   <FormControl>
                     <Input
-                      placeholder={t('name@example.com')}
-                      type='email'
+                      placeholder={t('Enter your username')}
                       className={authInputClassName}
                       {...field}
                     />
@@ -325,101 +326,139 @@ export function SignUpForm({
               )}
             />
 
-            {/* Verification Code Field */}
-            <div className='flex items-end gap-2'>
-              <div className='flex-1'>
-                <Input
-                  placeholder={t('Verification code')}
-                  value={verificationCode}
-                  onChange={(e) => setVerificationCode(e.target.value)}
-                  className={authInputClassName}
+            {/* Password Field */}
+            <FormField
+              control={form.control}
+              name='password'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Password')}</FormLabel>
+                  <FormControl describedBy='sign-up-password-strength'>
+                    <PasswordInput
+                      placeholder={t('Enter password (8–128 characters)')}
+                      autoComplete='new-password'
+                      className={authInputClassName}
+                      {...field}
+                    />
+                  </FormControl>
+                  <PasswordStrength
+                    id='sign-up-password-strength'
+                    value={passwordValue}
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* Email Verification Section */}
+            {emailVerificationRequired && (
+              <>
+                {/* Email Field */}
+                <FormField
+                  control={form.control}
+                  name='email'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Email (required for verification)')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder={t('name@example.com')}
+                          type='email'
+                          className={authInputClassName}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
                 />
-              </div>
-              <Button
-                variant='outline'
-                type='button'
-                disabled={
-                  isLoading ||
-                  isSendingCode ||
-                  isActive ||
-                  !emailValue ||
-                  !turnstileReady
-                }
-                onClick={handleSendVerificationCode}
-                className={cn(authSecondaryButtonClassName, 'px-[14px]')}
-              >
-                {verificationCodeAction}
-              </Button>
-            </div>
+
+                {/* Verification Code Field */}
+                <div className='flex items-end gap-2'>
+                  <div className='flex-1'>
+                    <Input
+                      placeholder={t('Verification code')}
+                      value={verificationCode}
+                      onChange={(e) => setVerificationCode(e.target.value)}
+                      className={authInputClassName}
+                    />
+                  </div>
+                  <Button
+                    variant='outline'
+                    type='button'
+                    disabled={
+                      isLoading ||
+                      isSendingCode ||
+                      isActive ||
+                      !emailValue ||
+                      !turnstileReady
+                    }
+                    onClick={handleSendVerificationCode}
+                    className={cn(authSecondaryButtonClassName, 'px-[14px]')}
+                  >
+                    {verificationCodeAction}
+                  </Button>
+                </div>
+              </>
+            )}
+
+            {/* Confirm Password Field */}
+            <FormField
+              control={form.control}
+              name='confirmPassword'
+              render={({ field, fieldState }) => (
+                <FormItem>
+                  <FormLabel>{t('Confirm password')}</FormLabel>
+                  <FormControl describedBy='sign-up-password-confirmation-status'>
+                    <PasswordInput
+                      placeholder={t('Confirm password')}
+                      autoComplete='new-password'
+                      className={authInputClassName}
+                      {...field}
+                    />
+                  </FormControl>
+                  <PasswordConfirmationStatus
+                    id='sign-up-password-confirmation-status'
+                    password={passwordValue}
+                    confirmation={confirmationValue}
+                    hasFieldError={!!fieldState.error}
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* Turnstile */}
+            {isTurnstileEnabled && (
+              <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
+            )}
           </>
-        )}
-
-        {/* Password Field */}
-        <FormField
-          control={form.control}
-          name='password'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Password')}</FormLabel>
-              <FormControl>
-                <PasswordInput
-                  placeholder={t('Enter password (8-20 characters)')}
-                  className={authInputClassName}
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        {/* Confirm Password Field */}
-        <FormField
-          control={form.control}
-          name='confirmPassword'
-          render={({ field, fieldState }) => (
-            <FormItem>
-              <FormLabel>{t('Confirm password')}</FormLabel>
-              <FormControl describedBy='sign-up-password-confirmation-status'>
-                <PasswordInput
-                  placeholder={t('Confirm password')}
-                  autoComplete='new-password'
-                  className={authInputClassName}
-                  {...field}
-                />
-              </FormControl>
-              <PasswordConfirmationStatus
-                id='sign-up-password-confirmation-status'
-                password={passwordValue}
-                confirmation={confirmationValue}
-                hasFieldError={!!fieldState.error}
-              />
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        {/* Turnstile */}
-        {isTurnstileEnabled && (
-          <Turnstile
-            key={turnstileWidgetKey}
-            siteKey={turnstileSiteKey}
-            onVerify={setTurnstileToken}
-          />
+        ) : (
+          <Alert>
+            <AlertDescription>
+              {t(
+                'Password registration has been disabled by administrator, please use third-party account verification'
+              )}
+            </AlertDescription>
+          </Alert>
         )}
 
         {/* Submit Button */}
-        <Button
-          type='submit'
-          className={authSubmitClassName}
-          disabled={isLoading || !turnstileReady}
-        >
-          <AuthCapsuleCanvas />
-          <span className='auth-submit-content'>
-            {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
-            {t('Create account')}
-          </span>
-        </Button>
+        {passwordRegisterEnabled && (
+          <Button
+            type='submit'
+            className={authSubmitClassName}
+            disabled={isLoading || isSendingCode || !turnstileReady}
+          >
+            <AuthCapsuleCanvas />
+            <span className='auth-submit-content'>
+              {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
+              {t('Create account')}
+            </span>
+          </Button>
+        )}
       </form>
 
       {isClickCaptchaEnabled && (

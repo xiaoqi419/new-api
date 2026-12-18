@@ -223,8 +223,12 @@ func AgentStripeWebhook(c *gin.Context) {
 		return
 	}
 	callerIp := c.ClientIP()
+	if event.Data == nil {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
 	// 订单归属软校验(防跨租户)：能定位到充值订单时，校验其归属代理与回调路径一致。
-	if refId := event.GetObjectValue("client_reference_id"); refId != "" {
+	if refId := stripeTradeNo(event.GetObjectValue("id")); refId != "" {
 		if topUp := model.GetTopUpByTradeNo(refId); topUp != nil && topUp.PaymentProvider == model.PaymentProviderStripe {
 			if !verifyTopupAgentOwnership(c, topUp, agentId, "Stripe") {
 				c.Status(http.StatusOK)

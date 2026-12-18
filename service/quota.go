@@ -501,7 +501,7 @@ func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preCon
 		sendLegacyQuotaNotify(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, remaining, false)
 		return
 	}
-	current, err := model.GetUserQuota(relayInfo.UserId, true)
+	current, err := model.GetSettledUserQuota(relayInfo.UserId)
 	if err != nil {
 		common.SysError(fmt.Sprintf("failed to read wallet quota for user %d: %s", relayInfo.UserId, err))
 		return
@@ -647,24 +647,31 @@ func checkAndSendQuotaReminderForBalances(userID int, kind model.QuotaReminderBa
 	})
 }
 
-// quotaReminderDue reports whether a charge that moved a balance (wallet or
-// subscription) from before to after earns a low-balance reminder. The site
-// and the user must both have reminders on, and the charge must cross the
-// user's threshold, or the site default when the user set none. A balance
-// already below the threshold earns nothing more until a top-up lifts it back
-// above, so a user gets one reminder per drop.
+// quotaReminderDue reports whether a charge that moved a subscription balance
+// from before to after earns a low-balance reminder. The site and the user
+// must both have reminders on, and the charge must cross the user's threshold,
+// or the site default when the user set none. A balance already below the
+// threshold earns nothing more until a top-up lifts it back above, so a user
+// gets one reminder per drop.
 func quotaReminderDue(userSetting dto.UserSetting, before int64, after int64) bool {
+	threshold, on := quotaReminderThreshold(userSetting)
+	return on && float64(before) >= threshold && float64(after) < threshold
+}
+
+// quotaReminderThreshold returns the active reminder threshold for a user and
+// whether low-balance reminders are enabled by both the site and the user.
+func quotaReminderThreshold(userSetting dto.UserSetting) (float64, bool) {
 	if !common.QuotaRemindEnabled {
-		return false
+		return 0, false
 	}
 	if userSetting.QuotaWarningEnabled != nil && !*userSetting.QuotaWarningEnabled {
-		return false
+		return 0, false
 	}
 	threshold := float64(common.QuotaRemindThreshold)
 	if userSetting.QuotaWarningThreshold != 0 {
 		threshold = userSetting.QuotaWarningThreshold
 	}
-	return float64(before) >= threshold && float64(after) < threshold
+	return threshold, true
 }
 
 // quotaNotifyContent renders a low-quota notice in the user's saved language.

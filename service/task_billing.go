@@ -130,7 +130,7 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 				havePrevious = true
 			}
 		}
-		if err := model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta)); err != nil {
+		if _, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta)); err != nil {
 			return err
 		}
 		if delta > 0 && havePrevious {
@@ -153,14 +153,14 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 	havePrevious := false
 	if delta > 0 {
 		var err error
-		previous, err = model.GetUserQuota(task.UserId, true)
+		previous, err = model.GetSettledUserQuota(task.UserId)
 		havePrevious = err == nil
 	}
 	if delta > 0 {
 		if err := model.DecreaseUserQuota(task.UserId, delta, false); err != nil {
 			return err
 		}
-		current, quotaErr := model.GetUserQuota(task.UserId, true)
+		current, quotaErr := model.GetSettledUserQuota(task.UserId)
 		settings, settingErr := model.GetUserSetting(task.UserId, true)
 		if havePrevious && quotaErr == nil && settingErr == nil {
 			checkAndSendQuotaReminderForBalances(

@@ -45,6 +45,7 @@ relay.access_token_unsupported: "暫不支援使用 access token"
 relay.request_rejected: "請求被策略拒絕"
 relay.request_plugin_failed: "請求處理插件執行失敗"
 relay.response_rejected: "回覆被策略中止"
+relay.upstream_no_output: "上游沒有回傳任何內容就結束了回應"
 
 # Mainland website access messages
 web_access.mainland_blocked_status: "451 區域存取受限"

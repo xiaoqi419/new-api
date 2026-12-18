@@ -25,14 +25,15 @@ import {
 } from '@tanstack/react-router'
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useEffect, useState } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { Form } from '@/components/ui/form'
@@ -48,7 +49,7 @@ import {
 } from '../../lib/channel-form'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelPluginFields } from '../channel-plugin-fields'
-import { ChannelsProvider } from '../channels-provider'
+import { ChannelsProvider, useChannels } from '../channels-provider'
 import { ChannelMutateDrawer } from '../drawers/channel-mutate-drawer'
 
 const plugins = [
@@ -80,11 +81,12 @@ function Fixture(props: {
       ...props.values,
     },
   })
+  const channelType = useWatch({ control: form.control, name: 'type' })
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(props.onSave)}>
         <ChannelPluginFields
-          channelType={form.watch('type')}
+          channelType={channelType}
           disabled={props.disabled ?? false}
         />
         <label>
@@ -204,15 +206,25 @@ afterEach(() => {
 })
 
 function DrawerHarness(props: { currentRow?: Channel }) {
-  const [open, setOpen] = useState(true)
   return (
     <ChannelsProvider>
-      <ChannelMutateDrawer
-        open={open}
-        onOpenChange={setOpen}
-        currentRow={props.currentRow}
-      />
+      <DrawerContents currentRow={props.currentRow} />
     </ChannelsProvider>
+  )
+}
+
+function DrawerContents(props: { currentRow?: Channel }) {
+  const [open, setOpen] = useState(true)
+  const { setCurrentRow } = useChannels()
+  useEffect(() => {
+    setCurrentRow(props.currentRow ?? null)
+  }, [props.currentRow, setCurrentRow])
+  return (
+    <ChannelMutateDrawer
+      open={open}
+      onOpenChange={setOpen}
+      currentRow={props.currentRow}
+    />
   )
 }
 
@@ -233,6 +245,9 @@ function mountDrawer(plugin: TaskPluginOption, currentRow?: Channel) {
     }
     if (url === '/api/channel/42') {
       return { data: { success: true, data: currentRow } }
+    }
+    if (url === '/api/channel/fetch_models/42') {
+      return { data: { success: true, data: ['upstream-model'] } }
     }
     if (url === '/api/channel/42/plugin_credentials') {
       return {
@@ -355,3 +370,66 @@ test('a provider route can be switched off and saved without changing the plugin
     plugin_routes: { responses: false },
   })
 })
+
+test.each(['create', 'edit'] as const)(
+  'VolcEngine %s exposes upstream discovery and lets users select fetched models',
+  async (mode) => {
+    const channel = channelSchema.parse({
+      id: 42,
+      name: 'Existing channel',
+      type: 45,
+      key: '',
+      status: 1,
+      created_time: 1,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+      models: 'existing-model',
+      group: 'default',
+      base_url: 'https://ark.cn-beijing.volces.com',
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: ['upstream-model'] },
+    })
+    const user = mountDrawer(
+      accountPlugin,
+      mode === 'edit' ? channel : undefined
+    )
+    if (mode === 'create') {
+      await user.click(screen.getByPlaceholderText('Search channel type...'))
+      await user.click(
+        await screen.findByRole('option', { name: 'VolcEngine' })
+      )
+      fireEvent.change(screen.getByLabelText('API Key *'), {
+        target: { value: 'test-key' },
+      })
+    } else {
+      await screen.findByDisplayValue('Existing channel')
+    }
+    const fetch = screen.getByRole('button', { name: 'Fetch from Upstream' })
+    expect(fetch).toBeEnabled()
+    await user.click(fetch)
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'upstream-model' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Models' }))
+    expect(screen.getByRole('button', { name: 'upstream-model' })).toBeVisible()
+    if (mode === 'create') {
+      expect(post).toHaveBeenCalledWith(
+        '/api/channel/fetch_models',
+        expect.objectContaining({
+          type: 45,
+          key: 'test-key',
+          base_url: 'https://ark.cn-beijing.volces.com',
+        }),
+        expect.anything()
+      )
+    } else {
+      expect(api.get).toHaveBeenCalledWith(
+        '/api/channel/fetch_models/42',
+        expect.anything()
+      )
+      expect(post).not.toHaveBeenCalled()
+    }
+  }
+)

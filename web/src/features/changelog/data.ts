@@ -30,20 +30,22 @@ import type { ChangelogEntry } from './types'
 export const CHANGELOG: ChangelogEntry[] = [
   {
     version: import.meta.env.VITE_REACT_APP_VERSION || 'development',
-    date: '2026-12-10',
+    date: '2026-12-18',
     changes: [
       {
         kind: 'feature',
         items: [
-          '同步官方 New API rc.50 至 rc.52，支持提供商插件、请求处理插件和社区插件市场。',
+          '同步官方 New API rc.50 至 rc.53，支持提供商插件、请求处理插件、社区插件市场和插件只读查询路由。',
           '模型广场新增推荐和用量排序，易支付支持 RSA 签名。',
         ],
       },
       {
         kind: 'fix',
         items: [
-          '补齐 GPT-6.2 请求参数、Gemini 4 思考等级和 Claude 工具兼容。',
+          '补齐 GPT-6.2、GPT-6.3-astra 请求参数、Gemini 4 思考等级及 OpenAI 自定义工具兼容。',
           '修正图片预扣数量、Gemini 音频计费和缓存用量转换。',
+          '流式转发按实际送达输出处理错误、重试和计费，渠道支持无输出失败不扣费。',
+          '修复模型价格同步分页与插件图片、视频参数映射。',
         ],
       },
     ],

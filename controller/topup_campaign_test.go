@@ -32,6 +32,7 @@ func TestStripeCampaignCheckoutChargesQuotedAmount(t *testing.T) {
 	var amount, quantity, promotion string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		assert.Contains(t, r.Header.Get("Authorization"), "sk_test_local")
 		if r.URL.Path == "/v1/prices/price_campaign" {
 			_, _ = w.Write([]byte(`{"id":"price_campaign","active":true,"currency":"cny","product":"prod_wallet","unit_amount":100,"type":"one_time"}`))
 			return
@@ -41,6 +42,7 @@ func TestStripeCampaignCheckoutChargesQuotedAmount(t *testing.T) {
 		amount = r.Form.Get("line_items[0][price_data][unit_amount]")
 		quantity = r.Form.Get("line_items[0][quantity]")
 		promotion = r.Form.Get("allow_promotion_codes")
+		assert.Empty(t, r.Form.Get("client_reference_id"))
 		assert.Equal(t, "prod_wallet", r.Form.Get("line_items[0][price_data][product]"))
 		_, _ = w.Write([]byte(`{"id":"cs_test","url":"https://checkout.stripe.com/test"}`))
 	}))
@@ -49,9 +51,10 @@ func TestStripeCampaignCheckoutChargesQuotedAmount(t *testing.T) {
 	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(server.URL), HTTPClient: server.Client()}))
 	t.Cleanup(func() { stripe.SetBackend(stripe.APIBackend, previous) })
 	quoted := stripeCampaignQuote{Money: 270}
-	link, err := genStripeLinkWithConfig(tenantStripeConfig{ApiSecret: "sk_test_local", PriceId: "price_campaign", Promotion: true}, "order", "", "", 300, "https://example.com/ok", "https://example.com/cancel", &quoted)
+	checkout, err := createStripeTopUpSession(tenantStripeConfig{ApiSecret: "sk_test_local", PriceId: "price_campaign", Promotion: true}, "", "", 300, "https://example.com/ok", "https://example.com/cancel", &quoted)
 	require.NoError(t, err)
-	assert.Equal(t, "https://checkout.stripe.com/test", link)
+	assert.Equal(t, "cs_test", checkout.ID)
+	assert.Equal(t, "https://checkout.stripe.com/test", checkout.URL)
 	assert.Equal(t, "cny", quoted.Currency)
 	assert.Equal(t, "27000", amount)
 	assert.Equal(t, "1", quantity)

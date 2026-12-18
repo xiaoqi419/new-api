@@ -335,6 +335,16 @@ func weightedPickChannel(targetChannels []*Channel) *Channel {
 	return targetChannels[len(targetChannels)-1]
 }
 
+// PickWeightedChannel selects among channels at the same priority. A set
+// with only zero weights is distributed uniformly.
+func PickWeightedChannel(targetChannels []*Channel) (*Channel, error) {
+	channel := weightedPickChannel(targetChannels)
+	if channel == nil {
+		return nil, fmt.Errorf("no channel found")
+	}
+	return channel, nil
+}
+
 func CacheGetChannel(id int) (*Channel, error) {
 	if !common.MemoryCacheEnabled {
 		return GetChannelById(id, true)
