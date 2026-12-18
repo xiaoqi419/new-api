@@ -30,6 +30,7 @@ import {
   User,
   Users,
   Wallet,
+  Workflow,
 } from 'lucide-react'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 /*
@@ -338,7 +339,8 @@ describe('root sidebar navigation data', () => {
         ['Announcement Management', '/announcements/admin', Megaphone],
         ['Changelog', '/changelog', History],
         ['System Info', '/system-info', ServerCog],
-        ['Task Plugins', '/task-plugins', PlugZap],
+        ['Plugins', '/task-plugins', PlugZap],
+        ['Request processing', '/request-processing', Workflow],
         ['Degradation monitor settings', '/pelican/settings', Images],
         ['Recharge bonus', '/recharge-bonus', BadgePercent],
         ['System Settings', '/system-settings/site', Settings],
@@ -354,6 +356,7 @@ describe('root sidebar navigation data', () => {
       undefined,
       undefined,
       ['/tickets/admin-detail'],
+      undefined,
       undefined,
       undefined,
       undefined,

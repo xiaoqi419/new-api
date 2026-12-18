@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { Fragment, useMemo } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HtmlContent } from '@/components/html-content'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { cn } from '@/lib/utils'
@@ -178,9 +179,10 @@ function CustomFooterStrip(props: { html: string; currentYear: number }) {
   return (
     <footer className='footer-custom-strip border-border/40 relative z-10 border-t'>
       <div className='footer-custom-strip-inner mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-3 px-6 py-3 sm:flex-row sm:gap-5'>
-        <div
+        <HtmlContent
+          variant='embedded'
+          content={props.html}
           className='custom-footer text-muted-foreground max-w-full min-w-0 text-center text-xs leading-relaxed break-words sm:text-left'
-          dangerouslySetInnerHTML={{ __html: props.html }}
         />
         <div className='border-border/60 text-muted-foreground flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t pt-2 text-xs sm:w-auto sm:justify-end sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5'>
           <LegalLinks />
@@ -205,7 +207,7 @@ export function Footer(props: FooterProps) {
   const displayName = systemName || props.name || 'New API'
   const isDemoSiteMode = Boolean(demoSiteEnabled)
   const isAuthenticated = Boolean(auth.user)
-  const currentYear = new Date().getFullYear()
+  const [currentYear] = useState(() => new Date().getFullYear())
 
   const fallbackColumns = useMemo<FooterColumnProps[]>(
     () => [

@@ -57,6 +57,8 @@ export type BillingPluginVariant = {
 
 export type PricingModel = {
   billing_plugin_variants?: BillingPluginVariant[]
+  // Requests outside the plugin variants still pay the model-level price.
+  ordinary_pricing?: boolean
   id: number
   model_name: string
   description?: string
@@ -162,6 +164,8 @@ export type UsableGroupMap = Record<
   string,
   string | { desc: string; ratio: number }
 >
+/** Model names in each server-ordered sort; unlisted models follow by name. */
+export type ModelOrder = Record<'recommended' | 'requests' | 'tokens', string[]>
 
 export type PricingData = {
   success: boolean
@@ -173,6 +177,7 @@ export type PricingData = {
   supported_endpoint: Record<string, string>
   auto_groups: string[]
   auto_group_routes: AutoGroupRoute[]
+  model_order?: ModelOrder
 }
 
 export type TokenUnit = 'M' | 'K'

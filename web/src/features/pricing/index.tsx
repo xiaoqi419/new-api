@@ -55,6 +55,7 @@ export function Pricing() {
     vendors,
     groupRatio,
     usableGroup,
+    modelOrder,
     isLoading,
     priceRate,
     usdExchangeRate,
@@ -89,7 +90,7 @@ export function Pricing() {
     availableTags,
     clearFilters,
     clearSearch,
-  } = useFilters(models || [])
+  } = useFilters(models || [], modelOrder)
 
   const handleModelClick = useCallback(
     (modelName: string, sourceGroup?: string) => {
@@ -98,7 +99,7 @@ export function Pricing() {
         params: { modelId: modelName },
         search: {
           search: searchInput || undefined,
-          sort: sortBy !== SORT_OPTIONS.NAME ? sortBy : undefined,
+          sort: sortBy !== SORT_OPTIONS.RECOMMENDED ? sortBy : undefined,
           vendor: vendorFilter !== FILTER_ALL ? vendorFilter : undefined,
           // The group view clicks through from a specific group row, so that
           // row's group wins over the sidebar filter: the detail page must

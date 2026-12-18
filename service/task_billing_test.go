@@ -1073,6 +1073,31 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	assert.Equal(t, actualQuota-preConsumed, log.Quota)
 }
 
+func TestRecalculateSubscriptionOverrunCapsAllowanceAndCompletesSettlement(t *testing.T) {
+	truncate(t)
+	const userID, channelID, tokenID, subscriptionID = 16, 16, 16, 16
+	const preConsumed, actualQuota = 10, 20
+	seedUser(t, userID, 1000)
+	seedToken(t, tokenID, userID, "sk-subscription-overrun", 100)
+	seedChannel(t, channelID)
+	seedSubscription(t, subscriptionID, userID, 100, 95)
+	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
+	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subscriptionID)
+	require.NoError(t, model.DB.Create(task).Error)
+
+	RecalculateTaskQuota(context.Background(), task, actualQuota, common.NewMessage("adaptor adjustment"))
+
+	assert.Equal(t, int64(100), getSubscriptionUsed(t, subscriptionID))
+	assert.Equal(t, 1000, getUserQuota(t, userID))
+	assert.Equal(t, actualQuota, task.Quota)
+	assert.Equal(t, actualQuota, getTaskQuota(t, task.ID))
+	assert.Equal(t, actualQuota, getTokenUsedQuota(t, tokenID))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeConsume, log.Type)
+	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+}
+
 func TestRecalculate_NegativeDelta(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()

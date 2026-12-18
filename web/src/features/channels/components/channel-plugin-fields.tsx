@@ -56,6 +56,11 @@ export function ChannelPluginFields(props: {
     retry: false,
   })
   const options = Array.isArray(plugins.data) ? plugins.data : []
+  const pluginKey = form.watch('task_plugin_key')
+  const boundPlugin =
+    props.channelType === CHANNEL_TYPE_TASK_PLUGIN
+      ? options.find((plugin) => plugin.key === pluginKey)
+      : undefined
   const bindings = form.watch('task_extend_plugin_keys') ?? []
   const extensions = getChannelPluginExtensions(
     props.channelType,
@@ -89,6 +94,24 @@ export function ChannelPluginFields(props: {
                       (item) => item.key === field.value
                     )
                     field.onChange(key)
+                    form.setValue('plugin_config', {}, { shouldDirty: true })
+                    form.setValue('plugin_routes', {}, { shouldDirty: true })
+                    form.setValue('plugin_config_draft', null, {
+                      shouldDirty: true,
+                    })
+                    if (!plugin.responsesWebsocket) {
+                      form.setValue('responses_websocket_enabled', false, {
+                        shouldDirty: true,
+                      })
+                    }
+                    if (plugin.login) {
+                      form.setValue('key', '', { shouldDirty: true })
+                      if (form.getValues('multi_key_mode') === 'batch') {
+                        form.setValue('multi_key_mode', 'single', {
+                          shouldDirty: true,
+                        })
+                      }
+                    }
                     const baseUrl = nextTaskPluginBaseUrl(
                       form.getValues('base_url'),
                       previous?.baseUrl,
@@ -213,6 +236,11 @@ export function ChannelPluginFields(props: {
       )}
       <ResponsesWebSocketSetting
         channelType={props.channelType}
+        supported={
+          props.channelType === CHANNEL_TYPE_TASK_PLUGIN
+            ? boundPlugin?.responsesWebsocket === true
+            : undefined
+        }
         disabled={props.disabled}
       />
     </fieldset>

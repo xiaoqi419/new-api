@@ -24,6 +24,46 @@ func TestTransitionQuotaReminderCrossingIsDeduplicatedAndRearmed(t *testing.T) {
 	assert.True(t, triggered)
 }
 
+func TestSubscriptionSettlementRefundRearmsReminderBeforeNextCharge(t *testing.T) {
+	truncateTables(t)
+	enabled := common.QuotaRemindEnabled
+	common.QuotaRemindEnabled = true
+	t.Cleanup(func() { common.QuotaRemindEnabled = enabled })
+
+	const userID = 111
+	const subscriptionID = 77
+	require.NoError(t, DB.Create(&UserSubscription{
+		Id: subscriptionID, UserId: userID, AmountTotal: 200, AmountUsed: 110,
+	}).Error)
+	triggered, err := TransitionQuotaReminder(userID, QuotaReminderBalanceSubscription, subscriptionID, 120, 90, 100)
+	require.NoError(t, err)
+	require.True(t, triggered)
+	token, claimed, err := ClaimQuotaReminderDeliveryWithToken(userID, QuotaReminderBalanceSubscription, subscriptionID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	sent, err := MarkQuotaReminderSentWithToken(userID, QuotaReminderBalanceSubscription, subscriptionID, token, 100, "builtin", "")
+	require.NoError(t, err)
+	require.True(t, sent)
+
+	applied, err := SettleUserSubscriptionDelta(subscriptionID, -30)
+	require.NoError(t, err)
+	assert.Equal(t, int64(-30), applied)
+	state, err := GetQuotaReminderState(userID, QuotaReminderBalanceSubscription, subscriptionID)
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	assert.Equal(t, QuotaReminderStatusArmed, state.Status)
+	assert.Equal(t, int64(120), state.LastBalance)
+
+	applied, err = SettleUserSubscriptionDelta(subscriptionID, 30)
+	require.NoError(t, err)
+	assert.Equal(t, int64(30), applied)
+	state, err = GetQuotaReminderState(userID, QuotaReminderBalanceSubscription, subscriptionID)
+	require.NoError(t, err)
+	require.NotNil(t, state)
+	assert.Equal(t, QuotaReminderStatusLowPending, state.Status)
+	assert.Equal(t, int64(90), state.LastBalance)
+}
+
 func TestTransitionQuotaReminderCapturesImmutableDisplaySnapshot(t *testing.T) {
 	truncateTables(t)
 	snapshotA := QuotaReminderSnapshot{

@@ -23,7 +23,13 @@ var channelsIDM map[int]*Channel                     // all channels include dis
 var channel2advancedCustomConfig map[int]*kitdto.AdvancedCustomConfig
 var channelSyncLock sync.RWMutex
 
+// channelCacheReloadLock runs one channel cache reload at a time, so a reload
+// that read the database earlier never publishes over a later one.
+var channelCacheReloadLock sync.Mutex
+
 func InitChannelCache() {
+	channelCacheReloadLock.Lock()
+	defer channelCacheReloadLock.Unlock()
 	if !common.MemoryCacheEnabled {
 		InvalidatePricingCache()
 		rebuildTaskAliasView()
@@ -327,6 +333,16 @@ func weightedPickChannel(targetChannels []*Channel) *Channel {
 		}
 	}
 	return targetChannels[len(targetChannels)-1]
+}
+
+// PickWeightedChannel selects among channels at the same priority. A set
+// with only zero weights is distributed uniformly.
+func PickWeightedChannel(targetChannels []*Channel) (*Channel, error) {
+	channel := weightedPickChannel(targetChannels)
+	if channel == nil {
+		return nil, fmt.Errorf("no channel found")
+	}
+	return channel, nil
 }
 
 func CacheGetChannel(id int) (*Channel, error) {

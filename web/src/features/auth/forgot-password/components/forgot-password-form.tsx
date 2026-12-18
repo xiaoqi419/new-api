@@ -56,6 +56,7 @@ import { useCountdown } from '@/hooks/use-countdown'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+
 export function ForgotPasswordForm({
   className,
   ...props
@@ -66,10 +67,10 @@ export function ForgotPasswordForm({
 
   const {
     isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
+    turnstileReady,
+    turnstileWidgetKey,
+    turnstileProps,
+    consumeTurnstileToken,
   } = useTurnstile()
   const isClickCaptchaEnabled = useClickCaptchaEnabled()
   const {
@@ -82,12 +83,15 @@ export function ForgotPasswordForm({
     resolver: zodResolver(forgotPasswordFormSchema),
     defaultValues: { email: '' },
   })
-  const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
 
   async function sendResetEmail(
     data: z.infer<typeof forgotPasswordFormSchema>,
     captchaSolution: ClickCaptchaSolution | null
   ) {
+    if (isLoading || isActive) return
+    const turnstileToken = consumeTurnstileToken()
+    if (turnstileToken === null) return
+
     setIsLoading(true)
     try {
       const res = await sendPasswordResetEmail(
@@ -98,7 +102,9 @@ export function ForgotPasswordForm({
       if (res?.success) {
         form.reset()
         startCountdown()
-        toast.success(t('Reset email sent, please check your inbox'))
+        toast.success(
+          t('If this email is registered, we will send a password reset link.')
+        )
       } else {
         handleServerError(
           createServerError(res, t('Failed to send reset email'))
@@ -112,7 +118,7 @@ export function ForgotPasswordForm({
   }
 
   function onSubmit(data: z.infer<typeof forgotPasswordFormSchema>) {
-    if (!validateTurnstile()) return
+    if (isLoading || isActive || !turnstileReady) return
 
     // The captcha is asked for last: a challenge is spent on the first check
     // either way, so it is only worth showing once the form is otherwise ready.
@@ -171,10 +177,7 @@ export function ForgotPasswordForm({
 
         {isTurnstileEnabled && (
           <div className='mt-2'>
-            <Turnstile
-              siteKey={turnstileSiteKey}
-              onVerify={setTurnstileToken}
-            />
+            <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
           </div>
         )}
       </form>

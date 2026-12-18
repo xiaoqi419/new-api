@@ -89,7 +89,6 @@ export function UserAuthForm({
   useEffect(() => () => passkeyOperation.current?.abort(), [])
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isCaptchaDialogOpen, setIsCaptchaDialogOpen] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const loginFailedMessage = t('Login failed')
 
   const { status } = useStatus()
@@ -106,10 +105,10 @@ export function UserAuthForm({
       false) === true
   const {
     isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
+    turnstileReady,
+    turnstileWidgetKey,
+    turnstileProps,
+    consumeTurnstileToken,
   } = useTurnstile()
   const isClickCaptchaEnabled = useClickCaptchaEnabled()
   const { handleLoginResult } = useAuthRedirect()
@@ -136,11 +135,9 @@ export function UserAuthForm({
     data: z.infer<typeof loginFormSchema>,
     captchaSolution: ClickCaptchaSolution | null
   ) {
-    const submittedTurnstileToken = turnstileToken
-    if (isTurnstileEnabled) {
-      setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
-    }
+    if (isLoading) return
+    const submittedTurnstileToken = consumeTurnstileToken()
+    if (submittedTurnstileToken === null) return
 
     setIsLoading(true)
     try {
@@ -168,7 +165,7 @@ export function UserAuthForm({
   }
 
   function onSubmit(data: z.infer<typeof loginFormSchema>) {
-    if (!validateTurnstile()) return
+    if (isLoading || !turnstileReady) return
 
     // The captcha is asked for last: a challenge is spent on the first check
     // either way, so it is only worth showing once the form is otherwise ready.
@@ -350,7 +347,7 @@ export function UserAuthForm({
             <Button
               type='submit'
               className={authSubmitClassName}
-              disabled={isLoading}
+              disabled={isLoading || !turnstileReady}
             >
               <AuthCapsuleCanvas />
               <span className='auth-submit-content'>
@@ -362,12 +359,7 @@ export function UserAuthForm({
             {/* Turnstile */}
             {isTurnstileEnabled && (
               <div className='mt-2'>
-                <Turnstile
-                  key={turnstileWidgetKey}
-                  siteKey={turnstileSiteKey}
-                  onVerify={setTurnstileToken}
-                  onExpire={() => setTurnstileToken('')}
-                />
+                <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
               </div>
             )}
           </>
